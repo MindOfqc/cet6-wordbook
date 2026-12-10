@@ -1,0 +1,46 @@
+'use client';
+import { useState } from 'react';
+import { BookOpen, Check, ChevronLeft, CircleHelp, Keyboard, Layers3, RotateCcw, Sparkles, X } from 'lucide-react';
+import type { Entry, Mode, Progress, Snapshot } from '../lib/types';
+import { modeLabels } from '../lib/types';
+
+type Task = {entry: Entry; mode: Mode; senseIndex: number; pos?: string; posMeaning?: string};
+type Grade = 0 | 3 | 4 | 5;
+const posLabels: Record<string,string> = {n:'名词 n.',v:'动词 v.',adj:'形容词 adj.',adv:'副词 adv.',prep:'介词 prep.',conj:'连词 conj.',pron:'代词 pron.',num:'数词 num.',int:'感叹词 int.'};
+function normalPos(pos:string) {const p=pos.trim().toLowerCase().replace(/\.$/,''); const alias:Record<string,string>={noun:'n',名词:'n',verb:'v',动词:'v',vt:'v',vi:'v','v.t':'v','v.i':'v',形容词:'adj',副词:'adv',介词:'prep',连词:'conj',代词:'pron',数词:'num',感叹词:'int'}; return posLabels[p]?p:alias[p]||'';}
+function validSense(e:Entry) {return e.senses.find(s=>normalPos(s.pos));}
+function makeTask(entry:Entry,mode:Mode,senseIndex=0):Task {const s=mode==='pos'?entry.senses[senseIndex]:undefined; return {entry,mode,senseIndex,pos:s?normalPos(s.pos):undefined,posMeaning:s?.meaning};}
+function tasksFor(entry:Entry,mode:Mode):Task[] {return mode==='pos'?entry.senses.flatMap((s,i)=>normalPos(s.pos)?[makeTask(entry,mode,i)]:[]):[makeTask(entry,mode)];}
+function shuffle<T>(arr:T[]) {return [...arr].sort(()=>Math.random()-.5);}
+function cleanAnswer(s:string) {return s.toLowerCase().trim().replace(/[’‘]/g,"'").replace(/\s+/g,' ');}
+export function isEligible(e:Entry,mode:Mode) {return mode !== 'pos' || !!validSense(e);}
+export function dueTasks(snapshot:Snapshot) {const ids=new Map(snapshot.entries.map(e=>[e.id,e])); return snapshot.progress.filter(p=>{const e=ids.get(p.entry_id);return new Date(p.due_at).getTime()<=Date.now()&&!!e&&(p.mode!=='pos'||!!normalPos(e.senses[p.sense_index]?.pos||''));}).sort((a,b)=>a.due_at.localeCompare(b.due_at));}
+
+export default function Practice({snapshot, onReview, openLibrary, startDue=false}: {snapshot:Snapshot; onReview:(id:string,mode:Mode,grade:Grade,senseIndex:number)=>Promise<Progress>; openLibrary:()=>void; startDue?:boolean}) {
+  const [mode,setMode]=useState<Mode>('spell'); const [queue,setQueue]=useState<Task[]>(()=>startDue?dueTasks(snapshot).map(p=>makeTask(snapshot.entries.find(e=>e.id===p.entry_id)!,p.mode,p.sense_index)):[]);
+  const [started,setStarted]=useState(startDue); const [index,setIndex]=useState(0); const [answer,setAnswer]=useState(''); const [revealed,setRevealed]=useState(false);
+  const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [grades,setGrades]=useState<Grade[]>([]);
+  const [options,setOptions]=useState<string[]>(()=>{const p=queue[0]?.pos;return p?shuffle([p,...shuffle(Object.keys(posLabels).filter(x=>x!==p)).slice(0,3)]):[];});
+  const due=dueTasks(snapshot); const current=queue[index]; const done=started&&index>=queue.length;
+  const correct=current?.mode==='spell'?cleanAnswer(answer)===cleanAnswer(current.entry.term):current?.mode==='pos'?answer===current.pos:null;
+  function start(tasks:Task[]) {setQueue(tasks);setIndex(0);setAnswer('');setRevealed(false);setGrades([]);setError('');setStarted(true);const p=tasks[0]?.pos;setOptions(p?shuffle([p,...shuffle(Object.keys(posLabels).filter(x=>x!==p)).slice(0,3)]):[]);}
+  async function next(grade:Grade) {if(!current)return;setBusy(true);setError('');try {await onReview(current.entry.id,current.mode,grade,current.senseIndex);setGrades([...grades,grade]);setIndex(index+1);setAnswer('');setRevealed(false);const p=queue[index+1]?.pos;setOptions(p?shuffle([p,...shuffle(Object.keys(posLabels).filter(x=>x!==p)).slice(0,3)]):[]);}catch(e){setError(e instanceof Error?e.message:'保存失败，请重试。');}finally{setBusy(false);}}
+  if (!started) return <div className="stack-lg"><div className="section-heading"><div><span className="eyebrow">PRACTICE ROOM</span><h2>选择一种练习</h2><p>先回忆，再核对。每次作答都会更新对应的复习时间。</p></div></div>
+    <div className="practice-options">{([{id:'spell',title:'中译英拼写',desc:'看中文释义，拼写对应的英文',icon:<Keyboard/>,color:'peach'},{id:'meaning',title:'英译汉回忆',desc:'看英文，回忆中文释义并自评',icon:<BookOpen/>,color:'mint'},{id:'pos',title:'词性选择',desc:'根据释义，选择对应的词性',icon:<Layers3/>,color:'yellow'}] as const).map(item=><button key={item.id} className={'practice-option '+(mode===item.id?'selected':'')} onClick={()=>setMode(item.id)}><span className={'icon-tile '+item.color}>{item.icon}</span><strong>{item.title}</strong><span>{item.desc}</span><em>{snapshot.entries.flatMap(e=>tasksFor(e,item.id)).length} 项可练</em></button>)}</div>
+    <div className="panel practice-start"><div><h3>准备好了吗？</h3><p>{mode==='pos'?'同一单词的不同词性分别练习、分别安排复习。':'随机抽取最多 10 项，你也可以随时开始到期复习。'}</p></div><button className="btn primary" disabled={!snapshot.entries.some(e=>isEligible(e,mode))} onClick={()=>start(shuffle(snapshot.entries.flatMap(e=>tasksFor(e,mode))).slice(0,10))}><Sparkles size={18}/> 开始练习</button></div>
+    <div className="due-banner"><div><span className="mini-label">SPACED REVIEW</span><h3>到期复习 <b>{due.length}</b> 项</h3><p>以前学过的内容，到了该回忆的时候。</p></div><button className="btn secondary" disabled={!due.length} onClick={()=>start(due.slice(0,20).map(p=>makeTask(snapshot.entries.find(e=>e.id===p.entry_id)!,p.mode,p.sense_index)))}>开始复习</button></div>
+    {!snapshot.entries.length&&<div className="empty-inline">词库还是空的。<button className="text-button" onClick={openLibrary}>先去添加记录</button></div>}
+  </div>;
+  if (done) return <div className="result-card panel"><div className="result-icon"><Check size={33}/></div><span className="eyebrow">SESSION COMPLETE</span><h2>这一轮完成啦！</h2><p>已完成 {grades.length} 次回忆，每次结果都已保存。</p><div className="result-stats"><div><b>{grades.filter(x=>x>=3).length}</b><span>回忆起来</span></div><div><b>{grades.filter(x=>x<3).length}</b><span>需要再记</span></div></div><p className="form-hint">忘记的内容会在约 10 分钟后再次出现；记住的内容会按间隔逐步安排。</p><button className="btn primary" onClick={()=>{setStarted(false);setQueue([]);}}>再练一组</button></div>;
+  if (!current) return <div className="empty-inline">目前没有到期内容。<button className="text-button" onClick={()=>setStarted(false)}>选择其他练习</button></div>;
+  const e=current.entry;
+  return <div className="quiz-wrap"><button className="back-link" onClick={()=>setStarted(false)}><ChevronLeft size={18}/> 返回练习选择</button><div className="quiz-meta"><span className="badge peach">{modeLabels[current.mode]}</span><span>第 {index+1} / {queue.length} 题</span></div><div className="progress-track"><span style={{width:`${(index/queue.length)*100}%`}}/></div>
+    <div className="quiz-card panel"><span className="eyebrow">{current.mode==='spell'?'WRITE THE WORD':current.mode==='pos'?'PART OF SPEECH':'RECALL THE MEANING'}</span><p className="quiz-instruction">{current.mode==='spell'?'根据中文释义，拼写英文':current.mode==='pos'?'下列释义对应哪一种词性？':'回忆它的中文释义'}</p><h2 className="quiz-term">{current.mode==='spell'?e.senses.map(s=>s.meaning).join('；'):e.term}</h2>{current.mode==='pos'&&<p className="quiz-context">释义：{current.posMeaning}</p>}{current.mode==='meaning'&&e.phonetic&&<p className="phonetic">{e.phonetic}</p>}
+      {current.mode==='pos'?<div className="choices">{options.map(o=><button key={o} disabled={revealed} className={'choice '+(answer===o?'chosen ':'')+(revealed&&o===current.pos?'correct ':'')+(revealed&&answer===o&&o!==current.pos?'incorrect':'')} onClick={()=>setAnswer(o)}><span>{String.fromCharCode(65+options.indexOf(o))}</span>{posLabels[o]}</button>)}</div>:
+      <label className="quiz-input"><span>{current.mode==='spell'?'你的拼写':'你的回忆（可留空后核对）'}</span>{current.mode==='spell'?<input autoFocus value={answer} disabled={revealed} onChange={ev=>setAnswer(ev.target.value)} onKeyDown={ev=>{if(ev.key==='Enter'&&answer.trim())setRevealed(true);}} placeholder="在这里输入英文" autoComplete="off"/>:<textarea rows={2} value={answer} disabled={revealed} onChange={ev=>setAnswer(ev.target.value)} placeholder="先想一想，再写下中文释义"/>}</label>}
+      {!revealed?<button className="btn primary quiz-submit" disabled={current.mode!=='meaning'&&!answer.trim()} onClick={()=>setRevealed(true)}>核对答案</button>:<div className="feedback" aria-live="polite"><div className={'feedback-title '+(correct===false?'wrong':'')}><span>{correct===false?<X size={18}/>:correct===true?<Check size={18}/>:<CircleHelp size={18}/>}</span><strong>{correct===false?'再记一次':correct===true?'回答正确':'对照释义，自评记忆情况'}</strong></div><p><b>{e.term}</b> {e.phonetic&&<span className="phonetic">{e.phonetic}</span>}</p><p>{e.senses.map(s=>`${s.pos?s.pos+' ':''}${s.meaning}`).join('；')}</p>{e.synonyms&&<p>同义替换：{e.synonyms}</p>}{e.example&&<p>例句：{e.example}</p>}
+        {error&&<p className="error" role="alert">{error}</p>}
+        <div className="grade-row">{correct===false?<button className="btn primary" disabled={busy} onClick={()=>next(0)}><RotateCcw size={17}/> {busy?'保存中…':'加入稍后复习'}</button>:<><button className="btn grade-forgot" disabled={busy} onClick={()=>next(0)}>没想起</button><button className="btn secondary" disabled={busy} onClick={()=>next(3)}>很费力</button><button className="btn secondary" disabled={busy} onClick={()=>next(4)}>有点犹豫</button><button className="btn primary" disabled={busy} onClick={()=>next(5)}>记得牢</button></>}</div></div>}
+    </div><p className="quiz-footer">每种练习分别记录进度；中文释义的表达方式可能不同，由你自行判断。</p>
+  </div>;
+}
