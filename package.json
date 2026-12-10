@@ -1,7 +1,9 @@
 {
-  "name": "site-creator-vinext-starter",
+  "name": "cet6-wordbook",
   "version": "0.1.0",
   "private": true,
+  "description": "拾词手帐：英语六级词汇、短语与同义替换的识别和间隔复习工具",
+  "license": "MIT",
   "engines": {
     "node": ">=22.13.0"
   },
